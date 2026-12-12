@@ -1,0 +1,191 @@
+name: Plasmodio - gerar APK (Android) e JAR (PC)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  pc-jar:
+    name: JAR para PC
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o repositorio
+        uses: actions/checkout@v4
+
+      - name: Extrair o projeto (se foi enviado como .zip)
+        run: |
+          ZIP=$(ls -1 *lasmod*.zip *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP" ] && [ ! -d core ]; then echo "Extraindo $ZIP"; unzip -qo "$ZIP" || powershell -NoProfile -Command "Expand-Archive -Force '$ZIP' ."; fi
+          if [ ! -d core ]; then D=$(dirname "$(find . -path '*/core/src/com/plasmodio/Game.java' | head -n 1)"); D=${D%/core/src/com/plasmodio}; echo "Projeto em $D"; cp -r "$D"/. .; fi
+          ls
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Compilar o JAR
+        run: |
+          mkdir -p build_pc/classes dist
+          javac -encoding UTF-8 --release 17 -d build_pc/classes $(find core/src desktop/src -name '*.java')
+          cp -r desktop/res/. build_pc/classes/
+          printf 'Main-Class: com.plasmodio.desktop.DesktopMain\n' > build_pc/manifest.txt
+          jar cfm dist/Plasmodio_Protocolo_Ruptura.jar build_pc/manifest.txt -C build_pc/classes .
+          cp JOGAR_PLASMODIO.bat CRIAR_ATALHO.bat LIBERAR_FIREWALL.bat plasmodio.ico dist/ 2>/dev/null || true
+          ls -lh dist
+
+      - name: Enviar o JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: Plasmodio-PC-JAR
+          path: dist/*
+          if-no-files-found: error
+
+  windows-exe:
+    name: EXE para Windows (icone + Java embutido)
+    runs-on: windows-latest
+    steps:
+      - name: Baixar o repositorio
+        uses: actions/checkout@v4
+
+      - name: Extrair o projeto (se foi enviado como .zip)
+        shell: bash
+        run: |
+          ZIP=$(ls -1 *lasmod*.zip *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP" ] && [ ! -d core ]; then echo "Extraindo $ZIP"; unzip -qo "$ZIP" || powershell -NoProfile -Command "Expand-Archive -Force '$ZIP' ."; fi
+          if [ ! -d core ]; then D=$(dirname "$(find . -path '*/core/src/com/plasmodio/Game.java' | head -n 1)"); D=${D%/core/src/com/plasmodio}; echo "Projeto em $D"; cp -r "$D"/. .; fi
+          ls
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Compilar e empacotar o Plasmodio.exe
+        shell: bash
+        run: |
+          mkdir -p build_pc/classes app
+          javac -encoding UTF-8 --release 17 -d build_pc/classes $(find core/src desktop/src -name '*.java')
+          cp -r desktop/res/. build_pc/classes/
+          printf 'Main-Class: com.plasmodio.desktop.DesktopMain\n' > build_pc/manifest.txt
+          jar cfm app/Plasmodio_Protocolo_Ruptura.jar build_pc/manifest.txt -C build_pc/classes .
+          jpackage --type app-image --name Plasmodio --input app --main-jar Plasmodio_Protocolo_Ruptura.jar \
+            --icon plasmodio.ico --add-modules java.desktop --java-options "-Xmx1g" \
+            --app-version 0.5.2 --vendor "RGM" --description "Projeto Plasmodio: Protocolo Ruptura" --dest dist
+          ls dist/Plasmodio
+
+      - name: Enviar o EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Plasmodio-Windows-EXE
+          path: dist/Plasmodio
+          if-no-files-found: error
+
+
+  windows-msix:
+    name: MSIX para a Microsoft Store (versao publica, Java embutido)
+    runs-on: windows-latest
+    steps:
+      - name: Baixar o repositorio
+        uses: actions/checkout@v4
+
+      - name: Extrair o projeto (se foi enviado como .zip)
+        shell: bash
+        run: |
+          ZIP=$(ls -1 *lasmod*.zip *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP" ] && [ ! -d core ]; then echo "Extraindo $ZIP"; unzip -qo "$ZIP" || powershell -NoProfile -Command "Expand-Archive -Force '$ZIP' ."; fi
+          if [ ! -d core ]; then D=$(dirname "$(find . -path '*/core/src/com/plasmodio/Game.java' | head -n 1)"); D=${D%/core/src/com/plasmodio}; echo "Projeto em $D"; cp -r "$D"/. .; fi
+          ls
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Versao publica (sem as fotos da galera) e app com Java embutido
+        shell: bash
+        run: |
+          python tools/versao_publica.py ../pub
+          cd ../pub
+          mkdir -p build_pc/classes app
+          javac -encoding UTF-8 --release 17 -d build_pc/classes $(find core/src desktop/src -name '*.java')
+          cp -r desktop/res/. build_pc/classes/
+          printf 'Main-Class: com.plasmodio.desktop.DesktopMain\n' > build_pc/manifest.txt
+          jar cfm app/Plasmodio_Protocolo_Ruptura.jar build_pc/manifest.txt -C build_pc/classes .
+          jpackage --type app-image --name Plasmodio --input app --main-jar Plasmodio_Protocolo_Ruptura.jar \
+            --icon plasmodio.ico --add-modules java.desktop --java-options "-Xmx1g" \
+            --app-version 0.5.2 --vendor "RGM" --description "Projeto Plasmodio: Protocolo Ruptura" --dest dist
+          mkdir -p "$GITHUB_WORKSPACE/msix"
+          cp -r dist/Plasmodio/. "$GITHUB_WORKSPACE/msix/"
+          cp -r "$GITHUB_WORKSPACE/tools/msix/Assets" "$GITHUB_WORKSPACE/msix/"
+
+      - name: Montar o AppxManifest com os dados da conta
+        shell: pwsh
+        env:
+          MSIX_IDENTITY: ${{ vars.MSIX_IDENTITY }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_NAME: ${{ vars.MSIX_PUBLISHER_NAME }}
+        run: |
+          $id = if ($env:MSIX_IDENTITY) { $env:MSIX_IDENTITY } else { "RGM.ProjetoPlasmodio" }
+          $pub = if ($env:MSIX_PUBLISHER) { $env:MSIX_PUBLISHER } else { "CN=RGM" }
+          $pubName = if ($env:MSIX_PUBLISHER_NAME) { $env:MSIX_PUBLISHER_NAME } else { "RGM" }
+          $m = Get-Content tools/msix/AppxManifest.xml -Raw -Encoding UTF8
+          $m = $m.Replace("__IDENTITY__", $id).Replace("__PUBLISHER__", $pub).Replace("__PUBLISHER_NAME__", $pubName).Replace("__VERSION__", "0.5.2.0")
+          [System.IO.File]::WriteAllText("$PWD/msix/AppxManifest.xml", $m, (New-Object System.Text.UTF8Encoding $false))
+          if (-not $env:MSIX_IDENTITY) { Write-Host "AVISO: variaveis MSIX_* nao configuradas; pacote so serve para teste." }
+
+      - name: Empacotar o .msix
+        shell: pwsh
+        run: |
+          $mk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter makeappx.exe | Where-Object { $_.FullName -like "*x64*" } | Sort-Object FullName | Select-Object -Last 1
+          & $mk.FullName pack /d msix /p Plasmodio_Protocolo_Ruptura.msix /o
+          Get-Item Plasmodio_Protocolo_Ruptura.msix
+
+      - name: Enviar o MSIX
+        uses: actions/upload-artifact@v4
+        with:
+          name: Plasmodio-MicrosoftStore-MSIX
+          path: Plasmodio_Protocolo_Ruptura.msix
+          if-no-files-found: error
+
+  android-apk:
+    name: APK para Android
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o repositorio
+        uses: actions/checkout@v4
+
+      - name: Extrair o projeto (se foi enviado como .zip)
+        run: |
+          ZIP=$(ls -1 *lasmod*.zip *.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP" ] && [ ! -d core ]; then echo "Extraindo $ZIP"; unzip -qo "$ZIP" || powershell -NoProfile -Command "Expand-Archive -Force '$ZIP' ."; fi
+          if [ ! -d core ]; then D=$(dirname "$(find . -path '*/core/src/com/plasmodio/Game.java' | head -n 1)"); D=${D%/core/src/com/plasmodio}; echo "Projeto em $D"; cp -r "$D"/. .; fi
+          ls
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Compilar o APK
+        working-directory: android
+        run: |
+          gradle assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk ../Plasmodio_Protocolo_Ruptura.apk
+          ls -lh ../Plasmodio_Protocolo_Ruptura.apk
+
+      - name: Enviar o APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Plasmodio-Android-APK
+          path: Plasmodio_Protocolo_Ruptura.apk
+          if-no-files-found: error
